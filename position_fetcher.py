@@ -13,17 +13,54 @@ from datetime import datetime
 class PositionDataFetcher:
     """持仓数据获取器"""
     
-    def __init__(self, api_url: str, save_history_data: bool = False):
+    def __init__(self, api_url: str, save_history_data: bool = False, 
+                 enable_proxy: bool = False, proxy_config: Dict[str, Any] = None):
         """
         初始化持仓数据获取器
         
         Args:
             api_url: API接口地址
             save_history_data: 是否保存历史数据到data目录，默认为False
+            enable_proxy: 是否启用代理
+            proxy_config: 代理配置字典
         """
         self.api_url = api_url
         self.save_history_data = save_history_data
+        self.enable_proxy = enable_proxy
+        self.proxy_config = proxy_config or {}
         self.logger = logging.getLogger(__name__)
+        
+        # 设置代理
+        if self.enable_proxy:
+            self._setup_proxy()
+        else:
+            self.proxies = None
+    
+    def _setup_proxy(self):
+        """设置代理配置"""
+        try:
+            proxy_type = self.proxy_config.get('type', 'socks5')
+            proxy_host = self.proxy_config.get('host', '127.0.0.1')
+            proxy_port = self.proxy_config.get('port', 1080)
+            proxy_username = self.proxy_config.get('username', '')
+            proxy_password = self.proxy_config.get('password', '')
+            
+            # 构建代理URL
+            if proxy_username and proxy_password:
+                proxy_url = f"{proxy_type}://{proxy_username}:{proxy_password}@{proxy_host}:{proxy_port}"
+            else:
+                proxy_url = f"{proxy_type}://{proxy_host}:{proxy_port}"
+            
+            self.proxies = {
+                'http': proxy_url,
+                'https': proxy_url
+            }
+            
+            self.logger.info(f"代理已启用: {proxy_url}")
+            
+        except Exception as e:
+            self.logger.error(f"设置代理失败: {e}")
+            self.proxies = None
     
     def _calculate_last_hourly_marker(self) -> int:
         """
@@ -101,7 +138,7 @@ class PositionDataFetcher:
             self.logger.info(f"正在获取持仓数据: {api_url}")
             
             # 发送GET请求获取数据
-            response = requests.get(api_url, timeout=60)
+            response = requests.get(api_url, timeout=60, proxies=self.proxies)
             response.raise_for_status()  # 如果状态码不是200会抛出异常
             
             data = response.json()

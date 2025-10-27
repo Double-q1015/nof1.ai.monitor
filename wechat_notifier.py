@@ -12,14 +12,16 @@ from datetime import datetime
 class WeChatNotifier:
     """企业微信通知器"""
     
-    def __init__(self, webhook_url: str):
+    def __init__(self, webhook_url: str, proxies: dict = None):
         """
         初始化企业微信通知器
         
         Args:
             webhook_url: 企业微信机器人webhook地址
+            proxies: 代理配置
         """
         self.webhook_url = webhook_url
+        self.proxies = proxies
         self.logger = logging.getLogger(__name__)
     
     def _get_model_link(self, model_id: str) -> str:
@@ -151,7 +153,8 @@ class WeChatNotifier:
                 self.webhook_url,
                 json=message_data,
                 headers={'Content-Type': 'application/json'},
-                timeout=10
+                timeout=10,
+                proxies=self.proxies
             )
             
             # 检查响应

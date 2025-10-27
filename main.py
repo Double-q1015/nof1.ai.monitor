@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 AI交易监控系统主程序
-监控AI大模型的加密货币交易行为，并在有变化时发送企业微信通知
+监控AI大模型的加密货币交易行为，并在有变化时发送企业微信通知或者邮件通知
 """
 import os
 import sys
@@ -54,28 +54,62 @@ def load_config() -> dict:
     # 尝试加载.env文件
     env_file = ".env"
     if not os.path.exists(env_file):
-        env_file = "config.env.example"
+        env_file = "env.example"
         print(f"警告: 未找到 {env_file} 文件，使用示例配置文件")
-        print("请复制 config.env.example 为 .env 并配置正确的参数")
+        print("请复制 env.example 为 .env 并配置正确的参数")
     
     load_dotenv(env_file)
     
-    # 获取配置
+    # 获取基本配置
     config = {
-        'webhook_url': os.getenv('WECHAT_WEBHOOK_URL'),
         'notification_type': os.getenv('NOTIFICATION_TYPE', 'wechat'),
         'monitored_models': os.getenv('MONITORED_MODELS', ''),
         'api_url': os.getenv('API_URL', 'https://nof1.ai/api/account-totals'),
         'log_level': os.getenv('LOG_LEVEL', 'INFO'),
-        'save_history_data': os.getenv('SAVE_HISTORY_DATA', 'False').lower() == 'true'
+        'save_history_data': os.getenv('SAVE_HISTORY_DATA', 'False').lower() == 'true',
+        # 代理配置
+        'enable_proxy': os.getenv('ENABLE_PROXY', 'False').lower() == 'true',
+        'proxy_type': os.getenv('PROXY_TYPE', 'socks5'),
+        'proxy_host': os.getenv('PROXY_HOST', '127.0.0.1'),
+        'proxy_port': int(os.getenv('PROXY_PORT', '1080')),
+        'proxy_username': os.getenv('PROXY_USERNAME', ''),
+        'proxy_password': os.getenv('PROXY_PASSWORD', '')
     }
     
-    # 验证必需配置
-    if not config['webhook_url']:
-        raise ValueError("WECHAT_WEBHOOK_URL 配置项不能为空")
+    # 根据通知类型加载不同的配置
+    notification_type = config['notification_type'].lower()
     
-    if not config['webhook_url'].startswith('https://qyapi.weixin.qq.com'):
-        raise ValueError("WECHAT_WEBHOOK_URL 必须是有效的企业微信机器人webhook地址")
+    if notification_type == 'wechat':
+        # 企业微信配置
+        config['webhook_url'] = os.getenv('WECHAT_WEBHOOK_URL')
+        
+        if not config['webhook_url']:
+            raise ValueError("NOTIFICATION_TYPE为wechat时，WECHAT_WEBHOOK_URL配置项不能为空")
+        
+        if not config['webhook_url'].startswith('https://qyapi.weixin.qq.com'):
+            raise ValueError("WECHAT_WEBHOOK_URL 必须是有效的企业微信机器人webhook地址")
+    
+    elif notification_type == 'email':
+        # 邮件配置
+        config['smtp_host'] = os.getenv('SMTP_HOST')
+        config['smtp_port'] = int(os.getenv('SMTP_PORT', '587'))
+        config['smtp_use_tls'] = os.getenv('SMTP_USE_TLS', 'True').lower() == 'true'
+        config['sender_email'] = os.getenv('SENDER_EMAIL')
+        config['sender_password'] = os.getenv('SENDER_PASSWORD')
+        config['recipient_emails'] = os.getenv('RECIPIENT_EMAILS')
+        
+        # 验证必需配置
+        required_keys = ['smtp_host', 'sender_email', 'sender_password', 'recipient_emails']
+        for key in required_keys:
+            if not config[key]:
+                raise ValueError(f"NOTIFICATION_TYPE为email时，{key.upper()}配置项不能为空")
+        
+        # 处理接收邮箱列表
+        if config['recipient_emails']:
+            config['recipient_emails'] = [email.strip() for email in config['recipient_emails'].split(',') if email.strip()]
+    
+    else:
+        raise ValueError(f"不支持的NOTIFICATION_TYPE: {notification_type}。支持的类型: wechat, email")
     
     # 处理监控模型列表
     if config['monitored_models']:
@@ -115,14 +149,38 @@ def main():
         logger.info(f"  监控模型: {config['monitored_models'] or '全部模型'}")
         logger.info(f"  日志级别: {config['log_level']}")
         logger.info(f"  保存历史数据: {config['save_history_data']}")
+        logger.info(f"  代理配置: {'已启用' if config['enable_proxy'] else '未启用'}")
+        if config['enable_proxy']:
+            logger.info(f"  代理地址: {config['proxy_type']}://{config['proxy_host']}:{config['proxy_port']}")
         
-        # 创建监控器
-        monitor = TradingMonitor(
-            api_url=config['api_url'],
-            webhook_url=config['webhook_url'],
-            monitored_models=config['monitored_models'],
-            save_history_data=config['save_history_data']
-        )
+        # 创建监控器（传递代理配置）
+        common_params = {
+            'api_url': config['api_url'],
+            'monitored_models': config['monitored_models'],
+            'save_history_data': config['save_history_data'],
+            'enable_proxy': config['enable_proxy'],
+            'proxy_type': config['proxy_type'],
+            'proxy_host': config['proxy_host'],
+            'proxy_port': config['proxy_port'],
+            'proxy_username': config['proxy_username'],
+            'proxy_password': config['proxy_password']
+        }
+        
+        if config['notification_type'] == 'wechat':
+            monitor = TradingMonitor(
+                webhook_url=config['webhook_url'],
+                **common_params
+            )
+        elif config['notification_type'] == 'email':
+            monitor = TradingMonitor(
+                smtp_host=config['smtp_host'],
+                smtp_port=config['smtp_port'],
+                smtp_use_tls=config['smtp_use_tls'],
+                sender_email=config['sender_email'],
+                sender_password=config['sender_password'],
+                recipient_emails=config['recipient_emails'],
+                **common_params
+            )
         
         # 测试模式
         if args.test:
