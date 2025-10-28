@@ -60,22 +60,60 @@ def load_config() -> dict:
     
     load_dotenv(env_file)
     
-    # 获取配置
+    # 获取通知类型
+    notification_type = os.getenv('NOTIFICATION_TYPE', 'wechat')
+    
+    # 获取基础配置
     config = {
         'webhook_url': os.getenv('WECHAT_WEBHOOK_URL'),
-        'notification_type': os.getenv('NOTIFICATION_TYPE', 'wechat'),
+        'notification_type': notification_type,
         'monitored_models': os.getenv('MONITORED_MODELS', ''),
         'api_url': os.getenv('API_URL', 'https://nof1.ai/api/account-totals'),
         'log_level': os.getenv('LOG_LEVEL', 'INFO'),
         'save_history_data': os.getenv('SAVE_HISTORY_DATA', 'False').lower() == 'true'
     }
     
-    # 验证必需配置
-    if not config['webhook_url']:
-        raise ValueError("WECHAT_WEBHOOK_URL 配置项不能为空")
+    # 根据通知类型验证和加载配置
+    if notification_type == 'wechat':
+        # 验证企业微信配置
+        if not config['webhook_url']:
+            raise ValueError("WECHAT_WEBHOOK_URL 配置项不能为空")
+        
+        if not config['webhook_url'].startswith('https://qyapi.weixin.qq.com'):
+            raise ValueError("WECHAT_WEBHOOK_URL 必须是有效的企业微信机器人webhook地址")
     
-    if not config['webhook_url'].startswith('https://qyapi.weixin.qq.com'):
-        raise ValueError("WECHAT_WEBHOOK_URL 必须是有效的企业微信机器人webhook地址")
+    elif notification_type == 'email':
+        # 获取 SMTP 配置（支持多种命名方式）
+        # 优先使用新命名，如果没有则使用旧命名
+        smtp_user = os.getenv('SMTP_USER') or os.getenv('SENDER_EMAIL')
+        smtp_password = os.getenv('SMTP_PASSWORD') or os.getenv('SENDER_PASSWORD')
+        from_addr = os.getenv('EMAIL_FROM') or os.getenv('SENDER_EMAIL')
+        email_to = os.getenv('EMAIL_TO') or os.getenv('RECIPIENT_EMAILS')
+        
+        config['smtp_config'] = {
+            'smtp_host': os.getenv('SMTP_HOST'),
+            'smtp_port': int(os.getenv('SMTP_PORT', '587')),
+            'smtp_user': smtp_user,
+            'smtp_password': smtp_password,
+            'from_addr': from_addr,
+            'to_addrs': [addr.strip() for addr in email_to.split(',') if addr.strip()] if email_to else [],
+            'use_tls': os.getenv('SMTP_USE_TLS', 'True').lower() == 'true'
+        }
+        
+        # 验证 SMTP 配置
+        if not config['smtp_config']['smtp_host']:
+            raise ValueError("邮件通知配置项缺失: SMTP_HOST")
+        if not config['smtp_config']['smtp_user']:
+            raise ValueError("邮件通知配置项缺失: SMTP_USER 或 SENDER_EMAIL")
+        if not config['smtp_config']['smtp_password']:
+            raise ValueError("邮件通知配置项缺失: SMTP_PASSWORD 或 SENDER_PASSWORD")
+        if not config['smtp_config']['from_addr']:
+            raise ValueError("邮件通知配置项缺失: EMAIL_FROM 或 SENDER_EMAIL")
+        if not config['smtp_config']['to_addrs']:
+            raise ValueError("邮件通知配置项缺失: EMAIL_TO 或 RECIPIENT_EMAILS")
+    
+    else:
+        raise ValueError(f"不支持的通知类型: {notification_type}")
     
     # 处理监控模型列表
     if config['monitored_models']:
@@ -117,19 +155,29 @@ def main():
         logger.info(f"  保存历史数据: {config['save_history_data']}")
         
         # 创建监控器
-        monitor = TradingMonitor(
-            api_url=config['api_url'],
-            webhook_url=config['webhook_url'],
-            monitored_models=config['monitored_models'],
-            save_history_data=config['save_history_data']
-        )
+        monitor_kwargs = {
+            'api_url': config['api_url'],
+            'notification_type': config['notification_type'],
+            'monitored_models': config['monitored_models'],
+            'save_history_data': config['save_history_data']
+        }
+        
+        # 根据通知类型添加相应配置
+        if config['notification_type'] == 'wechat':
+            monitor_kwargs['webhook_url'] = config['webhook_url']
+            success_msg = "✅ 测试通知发送成功！请检查企业微信群是否收到消息。"
+        elif config['notification_type'] == 'email':
+            monitor_kwargs['smtp_config'] = config['smtp_config']
+            success_msg = "✅ 测试通知发送成功！请检查邮箱是否收到邮件。"
+        
+        monitor = TradingMonitor(**monitor_kwargs)
         
         # 测试模式
         if args.test:
             logger.info("运行测试模式")
             if monitor.test_notification():
                 logger.info("测试通知发送成功")
-                print("✅ 测试通知发送成功！请检查企业微信群是否收到消息。")
+                print(success_msg)
             else:
                 logger.error("测试通知发送失败")
                 print("❌ 测试通知发送失败！请检查配置是否正确。")
@@ -139,7 +187,7 @@ def main():
         logger.info("开始启动监控系统...")
         print("🚀 AI交易监控系统已启动")
         print("📊 系统将每分钟检查一次持仓变化")
-        print("📱 如有交易变化将发送企业微信通知")
+        print("📱 如有交易变化将发送企业微信消息或者邮件")
         print("⏹️  按 Ctrl+C 停止监控")
         
         monitor.start_monitoring()

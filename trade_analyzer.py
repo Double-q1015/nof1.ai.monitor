@@ -13,6 +13,8 @@ class TradeAnalyzer:
     def __init__(self):
         """初始化交易分析器"""
         self.logger = logging.getLogger(__name__)
+        # 模型黑名单：这些模型将被跳过，不进行分析
+        self.excluded_models = ['buynhold_btc']
     
     def analyze_position_changes(self, last_data: Dict[str, Any], current_data: Dict[str, Any], 
                                 monitored_models: Optional[List[str]] = None) -> List[Dict[str, Any]]:
@@ -83,6 +85,10 @@ class TradeAnalyzer:
         trades = []
         
         try:
+            # 检查是否在黑名单中
+            if model_id in self.excluded_models:
+                self.logger.debug(f"跳过黑名单模型: {model_id}")
+                return trades
             # 处理模型新增或删除的情况
             if not last_model and current_model:
                 # 新模型出现
@@ -110,6 +116,14 @@ class TradeAnalyzer:
             # 分析具体持仓变化
             last_positions = last_model.get('positions', {})
             current_positions = current_model.get('positions', {})
+            
+            # 确保positions是字典类型
+            if not isinstance(last_positions, dict):
+                self.logger.warning(f"模型 {model_id} 的 last_positions 不是字典类型: {type(last_positions)}")
+                last_positions = {}
+            if not isinstance(current_positions, dict):
+                self.logger.warning(f"模型 {model_id} 的 current_positions 不是字典类型: {type(current_positions)}")
+                current_positions = {}
             
             # 检查所有交易对
             all_symbols = set(last_positions.keys()) | set(current_positions.keys())
@@ -211,7 +225,7 @@ class TradeAnalyzer:
             current_entry_price = current_pos.get('entry_price', 0)
             current_price = current_pos.get('current_price', 0)
             
-            # 检查是否有变化
+            # 检查持仓数量或杠杆是否有变化
             if last_quantity != current_quantity or last_leverage != current_leverage:
                 quantity_change = current_quantity - last_quantity
                 
@@ -254,6 +268,46 @@ class TradeAnalyzer:
                                                         last_entry_price, current_entry_price, current_price),
                     'timestamp': datetime.now().isoformat()
                 })
+            
+            # 检查exit_plan是否有变化
+            last_exit_plan = last_pos.get('exit_plan', {})
+            current_exit_plan = current_pos.get('exit_plan', {})
+            
+            if last_exit_plan and current_exit_plan:
+                last_tp = last_exit_plan.get('profit_target', 0)
+                last_sl = last_exit_plan.get('stop_loss', 0)
+                current_tp = current_exit_plan.get('profit_target', 0)
+                current_sl = current_exit_plan.get('stop_loss', 0)
+                
+                # 检查止盈变化
+                if last_tp != 0 and current_tp != 0 and abs(last_tp - current_tp) > 0.01:
+                    change_direction = "上调" if current_tp > last_tp else "下调"
+                    trades.append({
+                        'type': 'tp_changed',
+                        'model_id': model_id,
+                        'symbol': symbol,
+                        'action': f"止盈{change_direction}",
+                        'last_tp': last_tp,
+                        'current_tp': current_tp,
+                        'current_price': current_price,
+                        'message': f"{model_id} {symbol} 止盈{change_direction}: {last_tp} → {current_tp} (当前价格: {current_price})",
+                        'timestamp': datetime.now().isoformat()
+                    })
+                
+                # 检查止损变化
+                if last_sl != 0 and current_sl != 0 and abs(last_sl - current_sl) > 0.01:
+                    change_direction = "上调" if current_sl > last_sl else "下调"
+                    trades.append({
+                        'type': 'sl_changed',
+                        'model_id': model_id,
+                        'symbol': symbol,
+                        'action': f"止损{change_direction}",
+                        'last_sl': last_sl,
+                        'current_sl': current_sl,
+                        'current_price': current_price,
+                        'message': f"{model_id} {symbol} 止损{change_direction}: {last_sl} → {current_sl} (当前价格: {current_price})",
+                        'timestamp': datetime.now().isoformat()
+                    })
             
             return trades
             

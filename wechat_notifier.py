@@ -50,13 +50,17 @@ class WeChatNotifier:
         
         try:
             # 生成通知内容
-            content = self._generate_notification_content(trades)
+            is_initial = any(trade.get('type') == 'initial_status' for trade in trades)
+            content = self._generate_notification_content(trades, is_initial=is_initial)
             
             # 发送消息
             success = self._send_message(content)
             
             if success:
-                self.logger.info(f"成功发送交易通知，包含 {len(trades)} 个交易变化")
+                if is_initial:
+                    self.logger.info(f"成功发送初始持仓状态通知，包含 {len(trades)} 个持仓")
+                else:
+                    self.logger.info(f"成功发送交易通知，包含 {len(trades)} 个交易变化")
             else:
                 self.logger.error("发送交易通知失败")
             
@@ -66,23 +70,32 @@ class WeChatNotifier:
             self.logger.error(f"发送交易通知时发生错误: {e}")
             return False
     
-    def _generate_notification_content(self, trades: List[Dict[str, Any]]) -> str:
+    def _generate_notification_content(self, trades: List[Dict[str, Any]], is_initial: bool = False) -> str:
         """
         生成通知内容
         
         Args:
             trades: 交易变化列表
+            is_initial: 是否为初始持仓状态通知
             
         Returns:
             格式化的通知内容
         """
         # 标题
-        content_lines = [
-            "🚨 **AI交易监控提醒**",
-            f"⏰ 时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-            f"📊 检测到 {len(trades)} 个交易变化:",
-            ""
-        ]
+        if is_initial:
+            content_lines = [
+                "📊 **AI交易监控 - 当前持仓状态**",
+                f"⏰ 时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+                f"📋 当前共有 {len(trades)} 个持仓:",
+                ""
+            ]
+        else:
+            content_lines = [
+                "🚨 **AI交易监控提醒**",
+                f"⏰ 时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+                f"📊 检测到 {len(trades)} 个交易变化:",
+                ""
+            ]
         
         # 按模型分组显示交易
         trades_by_model = {}
@@ -114,10 +127,16 @@ class WeChatNotifier:
                         emoji = "📉"
                     else:
                         emoji = "⚙️"
+                elif trade_type == 'tp_changed':
+                    emoji = "🎯"
+                elif trade_type == 'sl_changed':
+                    emoji = "🛡️"
                 elif trade_type == 'model_added':
                     emoji = "🆕"
                 elif trade_type == 'model_removed':
                     emoji = "❌"
+                elif trade_type == 'initial_status':
+                    emoji = "📊"
                 else:
                     emoji = "ℹ️"
                 
